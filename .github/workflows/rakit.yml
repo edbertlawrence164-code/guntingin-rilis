@@ -1,0 +1,268 @@
+name: Rakit & terbitkan installer Guntingin
+
+# Repo ini PUBLIK: hanya installer + latest.json yang diterbitkan. Kode aplikasi tetap di repo private,
+# diambil saat rakit dengan rahasia SUMBER_TOKEN (token fine-grained, hanya-baca) dan tidak pernah diunggah.
+# Jalan HANYA manual: Actions → "Rakit & terbitkan installer Guntingin" → Run workflow → isi versi (X.Y.Z).
+on:
+  workflow_dispatch:
+    inputs:
+      versi:
+        description: "Versi rilis (X.Y.Z, harus lebih tinggi dari rilis sebelumnya)"
+        required: true
+      ref:
+        description: "Cabang/commit kode sumber"
+        required: true
+        default: main
+
+permissions:
+  contents: read
+
+env:
+  WHISPER_TAG: v1.9.6
+  FFMPEG_VERSI: "9.0.3"
+  DENO_VERSI: "v2.5.6"
+  REPO_SUMBER: edbertlawrence164-code/claude-office
+
+defaults:
+  run:
+    working-directory: sumber/clipper-desktop
+
+jobs:
+  # Cek versi, token sumber & kunci update ±1 menit SEBELUM rakit ±30 menit. Isi rahasia tidak pernah dicetak.
+  cek-kunci:
+    if: github.repository_owner == 'edbertlawrence164-code'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Cek versi & token sumber
+        working-directory: .
+        env:
+          VERSI: ${{ inputs.versi }}
+          SUMBER_TOKEN: ${{ secrets.SUMBER_TOKEN }}
+        run: |
+          [[ "$VERSI" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "::error::Versi harus X.Y.Z (dapat: $VERSI)"; exit 1; }
+          [ -n "$SUMBER_TOKEN" ] || { echo "::error::Rahasia SUMBER_TOKEN belum diisi (token baca repo kode)."; exit 1; }
+      - uses: actions/checkout@v4
+        with:
+          repository: ${{ env.REPO_SUMBER }}
+          ref: ${{ inputs.ref }}
+          token: ${{ secrets.SUMBER_TOKEN }}
+          path: sumber
+          persist-credentials: false
+          sparse-checkout: |
+            clipper-desktop
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Cek kunci update
+        shell: bash
+        env:
+          GUNTINGIN_UPDATE_PUBKEY: ${{ vars.GUNTINGIN_UPDATE_PUBKEY }}
+          GUNTINGIN_KUNCI_PUBLIK: ${{ vars.GUNTINGIN_KUNCI_PUBLIK }}
+          KUNCI: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          SANDI: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        run: |
+          if [ -z "$KUNCI" ] || [ -z "$GUNTINGIN_UPDATE_PUBKEY" ]; then
+            echo "::error::Rahasia TAURI_SIGNING_PRIVATE_KEY / variabel GUNTINGIN_UPDATE_PUBKEY kosong."; exit 1
+          fi
+          if [ -z "$GUNTINGIN_KUNCI_PUBLIK" ] && ! grep -qE 'KUNCI_PUBLIK_BAWAAN: &str = "[^"]+' src-tauri/src/lisensi.rs; then
+            echo "::error::Variabel GUNTINGIN_KUNCI_PUBLIK kosong — installer akan terbuka gratis tanpa lisensi."; exit 1
+          fi
+          export TAURI_SIGNING_PRIVATE_KEY="$(printf %s "$KUNCI" | tr -d ' \r\n\t')"
+          export TAURI_SIGNING_PRIVATE_KEY_PASSWORD="$(printf %s "$SANDI" | tr -d '\r\n')"
+          node -e 'import("./scripts/cek-kunci-update.mjs").then((m) => { if (!m.bentukKunciPrivat(process.env.TAURI_SIGNING_PRIVATE_KEY)) { console.log("::error::Rahasia TAURI_SIGNING_PRIVATE_KEY bukan kunci update (isinya teks lain)."); process.exit(1); } })'
+          echo "uji tanda tangan" > uji.txt
+          npx --yes @tauri-apps/cli@2.13.0 signer sign uji.txt > /dev/null 2> galat.txt || { echo "::error::Kunci update tidak bisa menandatangani — sandi (TAURI_SIGNING_PRIVATE_KEY_PASSWORD) kemungkinan salah."; exit 1; }
+          node scripts/cek-kunci-update.mjs uji.txt uji.txt.sig
+
+  rakit:
+    needs: cek-kunci
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            triple: x86_64-pc-windows-msvc
+            ext: .exe
+            deno: deno-x86_64-pc-windows-msvc.zip
+          - os: macos-latest
+            triple: aarch64-apple-darwin
+            ext: ""
+            deno: deno-aarch64-apple-darwin.zip
+          - os: macos-15-intel
+            triple: x86_64-apple-darwin
+            ext: ""
+            deno: deno-x86_64-apple-darwin.zip
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: ${{ env.REPO_SUMBER }}
+          ref: ${{ inputs.ref }}
+          token: ${{ secrets.SUMBER_TOKEN }}
+          path: sumber
+          persist-credentials: false
+          sparse-checkout: |
+            clipper-desktop
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: sumber/clipper-desktop/package-lock.json
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: sumber/clipper-desktop/src-tauri
+
+      - name: Ambil mesin dari cache
+        id: cache-mesin
+        uses: actions/cache@v4
+        with:
+          path: ~/mesin
+          key: mesin-${{ matrix.triple }}-whisper-${{ env.WHISPER_TAG }}-ffmpeg-${{ env.FFMPEG_VERSI }}-v2
+
+      # ---------- whisper.cpp (statis) ----------
+      - name: Rakit whisper.cpp
+        if: steps.cache-mesin.outputs.cache-hit != 'true'
+        shell: bash
+        working-directory: ${{ runner.temp }}
+        run: |
+          git clone -q --depth 1 --branch "$WHISPER_TAG" https://github.com/ggml-org/whisper.cpp.git whisper
+          EXTRA=""
+          if [ "$RUNNER_OS" = "Windows" ]; then EXTRA="-DCMAKE_MSVC_RUNTIME_LIBRARY=MultiThreaded"; fi
+          if [ "$RUNNER_OS" = "macOS" ]; then EXTRA="-DGGML_METAL_EMBED_LIBRARY=ON"; fi
+          cmake -S whisper -B whisper/build -DCMAKE_BUILD_TYPE=Release -DBUILD_SHARED_LIBS=OFF -DWHISPER_BUILD_TESTS=OFF $EXTRA
+          cmake --build whisper/build --config Release -j 4 --target whisper-cli
+          BIN=$(find whisper/build -name "whisper-cli${{ matrix.ext }}" -type f | head -1)
+          mkdir -p ~/mesin && cp "$BIN" ~/mesin/whisper-cli${{ matrix.ext }}
+
+      # ---------- FFmpeg LGPL ----------
+      - name: FFmpeg LGPL (Windows, BtbN)
+        if: runner.os == 'Windows' && steps.cache-mesin.outputs.cache-hit != 'true'
+        shell: bash
+        working-directory: ${{ runner.temp }}
+        run: |
+          curl -sSL -o ff.zip https://github.com/BtbN/FFmpeg-Builds/releases/download/latest/ffmpeg-master-latest-win64-lgpl.zip
+          unzip -q ff.zip -d ff
+          mkdir -p ~/mesin && cp "$(find ff -name ffmpeg.exe | head -1)" ~/mesin/ffmpeg.exe
+      - name: FFmpeg LGPL (Mac, rakit dari sumber + libass statis)
+        if: runner.os == 'macOS' && steps.cache-mesin.outputs.cache-hit != 'true'
+        shell: bash
+        run: bash scripts/rakit-ffmpeg-mac.sh "$FFMPEG_VERSI" ~/mesin
+
+      # ---------- yt-dlp terbaru + Deno ----------
+      - name: yt-dlp & Deno
+        shell: bash
+        working-directory: ${{ runner.temp }}
+        run: |
+          mkdir -p ~/mesin
+          if [ "$RUNNER_OS" = "Windows" ]; then
+            curl -sSL -o ~/mesin/yt-dlp.exe "https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp.exe"
+            curl -sSL -o deno.zip "https://github.com/denoland/deno/releases/download/${DENO_VERSI}/${{ matrix.deno }}"
+            unzip -q -o deno.zip -d deno && cp deno/deno.exe ~/mesin/deno.exe
+          else
+            curl -sSL -o ~/mesin/yt-dlp "https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp_macos"
+            chmod +x ~/mesin/yt-dlp
+            curl -sSL -o deno.zip "https://github.com/denoland/deno/releases/download/${DENO_VERSI}/${{ matrix.deno }}"
+            unzip -q -o deno.zip -d deno && cp deno/deno ~/mesin/deno && chmod +x ~/mesin/deno
+          fi
+          ~/mesin/yt-dlp${{ matrix.ext }} --version
+          ~/mesin/deno${{ matrix.ext }} --version
+
+      - name: Pasang mesin sebagai sidecar
+        shell: bash
+        run: |
+          cp ~/mesin/ffmpeg${{ matrix.ext }} "src-tauri/binaries/ffmpeg-${{ matrix.triple }}${{ matrix.ext }}"
+          cp ~/mesin/whisper-cli${{ matrix.ext }} "src-tauri/binaries/whisper-cli-${{ matrix.triple }}${{ matrix.ext }}"
+          cp ~/mesin/yt-dlp${{ matrix.ext }} "src-tauri/binaries/yt-dlp-${{ matrix.triple }}${{ matrix.ext }}"
+          cp ~/mesin/deno${{ matrix.ext }} "src-tauri/binaries/deno-${{ matrix.triple }}${{ matrix.ext }}"
+
+      - name: Cek mesin (lisensi LGPL, libass)
+        shell: bash
+        run: |
+          FF="src-tauri/binaries/ffmpeg-${{ matrix.triple }}${{ matrix.ext }}"
+          WH="src-tauri/binaries/whisper-cli-${{ matrix.triple }}${{ matrix.ext }}"
+          "$FF" -hide_banner -version | head -1
+          if "$FF" -hide_banner -buildconf | grep -E "enable-gpl|enable-nonfree"; then echo "GAGAL: build GPL/nonfree"; exit 1; fi
+          "$FF" -hide_banner -filters | grep -qE " ass " || { echo "GAGAL: ffmpeg tanpa libass"; exit 1; }
+          "$WH" --help > /dev/null 2>&1 || true
+          echo "OK: LGPL + libass"
+
+      - name: Pasang paket & ikon
+        shell: bash
+        run: |
+          npm ci --no-audit --no-fund
+          npx tauri icon scripts/ikon.png > /dev/null
+
+      # Log repo publik terbuka: hanya ringkasan uji yang dicetak (detail hanya bila gagal)
+      - name: Uji mesin JS
+        shell: bash
+        run: |
+          PATH="$HOME/mesin:$PATH" node mesin/uji.mjs > "$RUNNER_TEMP/uji.log" 2>&1 || { tail -40 "$RUNNER_TEMP/uji.log"; exit 1; }
+          tail -1 "$RUNNER_TEMP/uji.log"
+
+      - name: Rakit aplikasi
+        shell: bash
+        env:
+          VERSI: ${{ inputs.versi }}
+          GUNTINGIN_KUNCI_PUBLIK: ${{ vars.GUNTINGIN_KUNCI_PUBLIK }}
+          GUNTINGIN_UPDATE_PUBKEY: ${{ vars.GUNTINGIN_UPDATE_PUBKEY }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        run: |
+          export TAURI_SIGNING_PRIVATE_KEY="$(printf %s "$TAURI_SIGNING_PRIVATE_KEY" | tr -d ' \r\n\t')"
+          export TAURI_SIGNING_PRIVATE_KEY_PASSWORD="$(printf %s "$TAURI_SIGNING_PRIVATE_KEY_PASSWORD" | tr -d '\r\n')"
+          node -e 'console.log(JSON.stringify({version: process.argv[1], bundle: {createUpdaterArtifacts: true}, plugins: {updater: {pubkey: process.argv[2]}}}))' "$VERSI" "$GUNTINGIN_UPDATE_PUBKEY" > tambahan-konfig.json
+          npx tauri build --config tambahan-konfig.json
+
+      - name: Unggah artefak
+        uses: actions/upload-artifact@v4
+        with:
+          name: clipper-desktop-${{ matrix.triple }}
+          path: |
+            sumber/clipper-desktop/src-tauri/target/release/bundle/nsis/*.exe
+            sumber/clipper-desktop/src-tauri/target/release/bundle/dmg/*.dmg
+            sumber/clipper-desktop/src-tauri/target/release/bundle/nsis/*.exe.sig
+            sumber/clipper-desktop/src-tauri/target/release/bundle/macos/*.app.tar.gz
+            sumber/clipper-desktop/src-tauri/target/release/bundle/macos/*.app.tar.gz.sig
+          if-no-files-found: error
+          retention-days: 3
+
+  # Terbitkan rilis vX.Y.Z di repo ini (installer bernama tetap + latest.json untuk update otomatis aplikasi)
+  terbitkan:
+    needs: rakit
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: ${{ env.REPO_SUMBER }}
+          ref: ${{ inputs.ref }}
+          token: ${{ secrets.SUMBER_TOKEN }}
+          path: sumber
+          persist-credentials: false
+          sparse-checkout: |
+            clipper-desktop
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - uses: actions/download-artifact@v4
+        with:
+          path: artefak
+      - name: Siapkan file rilis + latest.json
+        working-directory: .
+        env:
+          VERSI: ${{ inputs.versi }}
+        run: |
+          node sumber/clipper-desktop/scripts/rilis.mjs artefak "$VERSI" "$GITHUB_REPOSITORY" sumber/clipper-desktop/CATATAN-RILIS.md rilis
+          (cd rilis && sha256sum $(ls | grep -v '^CATATAN.md$') > SHA256SUMS && cat SHA256SUMS && ls -l)
+      - name: Terbitkan rilis
+        working-directory: .
+        env:
+          VERSI: ${{ inputs.versi }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cd rilis
+          gh release create "v$VERSI" --repo "$GITHUB_REPOSITORY" --target main --title "Guntingin $VERSI" \
+            --notes-file CATATAN.md --latest $(ls | grep -v '^CATATAN.md$')
+          echo "Terbit: https://github.com/$GITHUB_REPOSITORY/releases/tag/v$VERSI"
