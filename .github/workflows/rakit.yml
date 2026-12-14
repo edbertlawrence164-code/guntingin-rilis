@@ -146,7 +146,8 @@ jobs:
         working-directory: ${{ runner.temp }}
         run: |
           curl -sSL -o ff.zip https://github.com/BtbN/FFmpeg-Builds/releases/download/latest/ffmpeg-master-latest-win64-lgpl.zip
-          unzip -q ff.zip -d ff
+          # runner Windows baru tanpa unzip (14 Des 2026) → 7-Zip bawaan runner
+          7z x -y -o./ff ff.zip > /dev/null
           mkdir -p ~/mesin && cp "$(find ff -name ffmpeg.exe | head -1)" ~/mesin/ffmpeg.exe
       - name: FFmpeg LGPL (Mac, rakit dari sumber + libass statis)
         if: runner.os == 'macOS' && steps.cache-mesin.outputs.cache-hit != 'true'
@@ -162,7 +163,7 @@ jobs:
           if [ "$RUNNER_OS" = "Windows" ]; then
             curl -sSL -o ~/mesin/yt-dlp.exe "https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp.exe"
             curl -sSL -o deno.zip "https://github.com/denoland/deno/releases/download/${DENO_VERSI}/${{ matrix.deno }}"
-            unzip -q -o deno.zip -d deno && cp deno/deno.exe ~/mesin/deno.exe
+            7z x -y -o./deno deno.zip > /dev/null && cp deno/deno.exe ~/mesin/deno.exe
           else
             curl -sSL -o ~/mesin/yt-dlp "https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp_macos"
             chmod +x ~/mesin/yt-dlp
