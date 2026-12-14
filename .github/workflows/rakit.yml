@@ -1,8 +1,9 @@
 name: Rakit & terbitkan installer Guntingin
 
 # Repo ini PUBLIK: hanya installer + latest.json yang diterbitkan. Kode aplikasi tetap di repo private,
-# diambil saat rakit dengan rahasia SUMBER_TOKEN (token fine-grained, hanya-baca) dan tidak pernah diunggah.
-# Jalan HANYA manual: Actions → "Rakit & terbitkan installer Guntingin" → Run workflow → isi versi (X.Y.Z).
+# diambil saat rakit dengan rahasia SUMBER_SSH_KEY (deploy key HANYA-BACA khusus repo kode; cadangan: SUMBER_TOKEN) dan tidak
+# pernah diunggah. Jalan HANYA manual: di VPS `bash ~tuntun/claude-office/vps/rakit-guntingin.sh X.Y.Z` (isi kunci + mulai rakit,
+# tools/guntingin-rilis-github.js), atau Actions → "Rakit & terbitkan installer Guntingin" → Run workflow → isi versi (X.Y.Z).
 on:
   workflow_dispatch:
     inputs:
@@ -37,15 +38,17 @@ jobs:
         working-directory: .
         env:
           VERSI: ${{ inputs.versi }}
+          SUMBER_SSH_KEY: ${{ secrets.SUMBER_SSH_KEY }}
           SUMBER_TOKEN: ${{ secrets.SUMBER_TOKEN }}
         run: |
           [[ "$VERSI" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "::error::Versi harus X.Y.Z (dapat: $VERSI)"; exit 1; }
-          [ -n "$SUMBER_TOKEN" ] || { echo "::error::Rahasia SUMBER_TOKEN belum diisi (token baca repo kode)."; exit 1; }
+          [ -n "$SUMBER_SSH_KEY" ] || [ -n "$SUMBER_TOKEN" ] || { echo "::error::Rahasia SUMBER_SSH_KEY belum diisi. Di VPS: bash ~tuntun/claude-office/vps/rakit-guntingin.sh X.Y.Z"; exit 1; }
       - uses: actions/checkout@v4
         with:
           repository: ${{ env.REPO_SUMBER }}
           ref: ${{ inputs.ref }}
-          token: ${{ secrets.SUMBER_TOKEN }}
+          ssh-key: ${{ secrets.SUMBER_SSH_KEY }}
+          token: ${{ secrets.SUMBER_TOKEN || github.token }}
           path: sumber
           persist-credentials: false
           sparse-checkout: |
@@ -98,7 +101,8 @@ jobs:
         with:
           repository: ${{ env.REPO_SUMBER }}
           ref: ${{ inputs.ref }}
-          token: ${{ secrets.SUMBER_TOKEN }}
+          ssh-key: ${{ secrets.SUMBER_SSH_KEY }}
+          token: ${{ secrets.SUMBER_TOKEN || github.token }}
           path: sumber
           persist-credentials: false
           sparse-checkout: |
@@ -238,7 +242,8 @@ jobs:
         with:
           repository: ${{ env.REPO_SUMBER }}
           ref: ${{ inputs.ref }}
-          token: ${{ secrets.SUMBER_TOKEN }}
+          ssh-key: ${{ secrets.SUMBER_SSH_KEY }}
+          token: ${{ secrets.SUMBER_TOKEN || github.token }}
           path: sumber
           persist-credentials: false
           sparse-checkout: |
