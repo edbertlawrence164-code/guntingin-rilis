@@ -85,6 +85,7 @@ jobs:
           "deno: " + (& "$d\deno.exe" --version 2>&1 | Select-Object -First 1) | Tee-Object -Append uji/bukti/ringkasan.txt
           $w = (& "$d\whisper-cli.exe" --help 2>&1 | Out-String)
           "whisper-cli: $(if ($w -match 'usage') { 'jalan' } else { 'TIDAK jalan' })" | Tee-Object -Append uji/bukti/ringkasan.txt
+          "CPU runner: " + (Get-CimInstance Win32_Processor | Select-Object -First 1).Name | Tee-Object -Append uji/bukti/ringkasan.txt
           $global:LASTEXITCODE = 0
 
       - name: Buat video uji bersuara (Bahasa Indonesia)
@@ -160,6 +161,7 @@ jobs:
           $klip = Get-ChildItem uji/hasil -Filter *.mp4 -Recurse -ErrorAction SilentlyContinue
           "CLI: kode $kode, $([int]$t.TotalSeconds) dtk, klip $($klip.Count)" | Tee-Object -Append uji/bukti/ringkasan.txt
           Get-Content uji/bukti/cli.log -Tail 6 | Tee-Object -Append uji/bukti/ringkasan.txt
+          Select-String -Path uji/bukti/cli.log -Pattern 'system_info|AVX512' | Select-Object -First 2 | ForEach-Object { "whisper fitur: " + $_.Line.Trim() } | Tee-Object -Append uji/bukti/ringkasan.txt
           if ($kode -ne 0 -or $klip.Count -lt 1) { throw "CLI mesin gagal di Windows" }
 
       - name: Coba unduh link YouTube (seperti aplikasi, deno bawaan)
