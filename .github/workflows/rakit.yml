@@ -122,7 +122,7 @@ jobs:
         uses: actions/cache@v4
         with:
           path: ~/mesin
-          key: mesin-${{ matrix.triple }}-whisper-${{ env.WHISPER_TAG }}-ffmpeg-${{ env.FFMPEG_VERSI }}-v3
+          key: mesin-${{ matrix.triple }}-whisper-${{ env.WHISPER_TAG }}-ffmpeg-${{ env.FFMPEG_VERSI }}-v4
 
       # ---------- whisper.cpp (statis) ----------
       - name: Rakit whisper.cpp
@@ -137,6 +137,9 @@ jobs:
           # x86: JANGAN ikut CPU mesin perakit (GGML_NATIVE) — runner GitHub ber-AVX-512 → crash 0xC000001D
           # di CPU tanpa AVX-512 (mis. AMD Ryzen). Dasar AVX2 = Intel Core gen-4 (2013+) & semua AMD Ryzen. (15 Des 2026)
           case "${{ matrix.triple }}" in x86_64-*) EXTRA="$EXTRA -DGGML_NATIVE=OFF -DGGML_AVX=ON -DGGML_AVX2=ON -DGGML_FMA=ON -DGGML_F16C=ON -DGGML_AVX512=OFF";; esac
+          # Mac Intel: Metal di GPU Intel/AMD lambat & hasil transkrip kosong (uji 0.1.5: video 1 mnt = 85 mnt, "ucapan terlalu
+          # sedikit") → CPU + Accelerate saja. Metal tetap untuk Apple Silicon. (15 Des 2026)
+          if [ "${{ matrix.triple }}" = "x86_64-apple-darwin" ]; then EXTRA="$EXTRA -DGGML_METAL=OFF -DGGML_BLAS=ON -DGGML_BLAS_VENDOR=Apple"; fi
           cmake -S whisper -B whisper/build -DCMAKE_BUILD_TYPE=Release -DBUILD_SHARED_LIBS=OFF -DWHISPER_BUILD_TESTS=OFF $EXTRA
           cmake --build whisper/build --config Release -j 4 --target whisper-cli
           BIN=$(find whisper/build -name "whisper-cli${{ matrix.ext }}" -type f | head -1)

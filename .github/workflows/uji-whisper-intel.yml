@@ -1,0 +1,40 @@
+name: Uji whisper Mac Intel (Metal vs CPU)
+# Uji cepat sebelum rilis: Metal di Mac Intel lambat & transkrip kosong (uji 0.1.5) → bandingkan dengan rakitan CPU saja.
+on:
+  workflow_dispatch:
+env:
+  WHISPER_TAG: v1.9.6
+jobs:
+  banding:
+    runs-on: macos-15-intel
+    timeout-minutes: 120
+    steps:
+      - name: Suara uji (Bahasa Indonesia)
+        run: |
+          python3 -m pip install --quiet edge-tts
+          printf '%s' "Banyak orang mengira bikin konten pendek itu harus mahal. Padahal masalah utamanya bukan alat, tapi kebiasaan. Kalau kamu punya satu video panjang, kamu bisa memotongnya jadi beberapa klip pendek yang menarik. Kuncinya ada di tiga detik pertama. Jadi mulai sekarang, jangan tunggu alat mahal, mulai saja dari yang ada." > naskah.txt
+          python3 -m edge_tts --voice id-ID-ArdiNeural --file naskah.txt --write-media suara.mp3
+          brew list ffmpeg >/dev/null 2>&1 || brew install --quiet ffmpeg
+          ffmpeg -hide_banner -loglevel error -y -i suara.mp3 -ar 16000 -ac 1 suara.wav
+          curl -sSfL -o model.bin https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-large-v3-turbo.bin
+          sysctl -n machdep.cpu.brand_string; sysctl -n hw.ncpu
+      - name: Rakit whisper CPU saja (calon 0.1.6)
+        run: |
+          git clone -q --depth 1 --branch "$WHISPER_TAG" https://github.com/ggml-org/whisper.cpp.git w
+          cmake -S w -B w/b -DCMAKE_BUILD_TYPE=Release -DBUILD_SHARED_LIBS=OFF -DWHISPER_BUILD_TESTS=OFF -DGGML_METAL=OFF -DGGML_BLAS=ON -DGGML_BLAS_VENDOR=Apple -DGGML_NATIVE=OFF -DGGML_AVX=ON -DGGML_AVX2=ON -DGGML_FMA=ON -DGGML_F16C=ON -DGGML_AVX512=OFF >/dev/null
+          cmake --build w/b --config Release -j 4 --target whisper-cli >/dev/null
+          cp "$(find w/b -name whisper-cli -type f | head -1)" whisper-cpu
+      - name: CPU saja — transkrip
+        run: |
+          mulai=$(date +%s)
+          ./whisper-cpu -m model.bin -f suara.wav -l id -t 4 -otxt -of hasil-cpu 2>&1 | grep -E "system_info|total time" || true
+          echo "CPU: $(( $(date +%s) - mulai )) dtk"; cat hasil-cpu.txt
+          test -s hasil-cpu.txt && grep -qi "konten" hasil-cpu.txt
+      - name: Rilis 0.1.5 (Metal) — transkrip, maks 20 menit
+        continue-on-error: true
+        run: |
+          curl -sSfL -o g.dmg https://github.com/${{ github.repository }}/releases/download/v0.1.5/Guntingin-mac-intel.dmg
+          hdiutil attach -quiet -nobrowse -mountpoint /tmp/g g.dmg
+          mulai=$(date +%s)
+          ( timeout 1200 /tmp/g/Guntingin.app/Contents/MacOS/whisper-cli -m model.bin -f suara.wav -l id -t 4 -otxt -of hasil-metal 2>&1 | grep -E "system_info|ggml_metal|total time|error" | head -8 ) || true
+          echo "Metal: $(( $(date +%s) - mulai )) dtk"; cat hasil-metal.txt 2>/dev/null || echo "(tanpa hasil)"
