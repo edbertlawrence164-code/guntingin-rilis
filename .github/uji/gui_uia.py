@@ -141,7 +141,27 @@ def tempel():
 langkah('tempel-video', tempel)
 time.sleep(3)
 foto('atur')
-langkah('buat-klip', lambda: klik(cari('ButtonControl', 'Buat klip', 60)))
+def buat_klip():
+    # menu samping juga bernama "Buat klip" (kembali ke Beranda) → pakai tombol "Buat klip" TERAKHIR di pohon (panel Atur)
+    cari('ButtonControl', 'Buat klip', 60)
+    w = jendela()
+    akhir = None
+    for i in range(1, 6):
+        c = w.ButtonControl(searchDepth=40, Name='Buat klip', foundIndex=i)
+        if not c.Exists(0.5, 0.2):
+            break
+        akhir = c
+    hasil['tombolBuatKlip'] = i - 1
+    if akhir is None:
+        raise RuntimeError('tombol Buat klip tidak ditemukan')
+    klik(akhir)
+    time.sleep(8)
+    teks = '\n'.join(semua_teks(jendela(), 600))
+    if 'Tempel link atau seret video ke sini' in teks:
+        raise RuntimeError('setelah klik, aplikasi kembali ke Beranda (yang terklik menu samping)')
+
+
+langkah('buat-klip', buat_klip)
 
 TANDA_GAGAL = ('Proses berhenti', ' keluar ', 'Invalid argument', 'belum didukung', 'gagal dirender', 'Transkrip gagal',
                'Pemotongan video gagal', 'Mesin transkrip bermasalah', 'Mesin pendukung tidak bisa dijalankan')
