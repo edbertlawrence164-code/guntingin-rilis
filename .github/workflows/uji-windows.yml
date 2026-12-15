@@ -106,10 +106,15 @@ jobs:
           '{"i":"uji-ci","mati":true,"hariBuka":"","antre":[]}' | Out-File -Encoding ascii "$data\statistik.json"
           New-Item -ItemType Directory -Force uji/bukti/gui | Out-Null
           Push-Location rilis/.github/uji; npm init -y *> $null; npm i --no-audit --no-fund playwright-core@1.49.1 *> ../../../uji/bukti/gui/npm.log; Pop-Location
-          $env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS = '--remote-debugging-port=9222'
+          $env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS = '--remote-debugging-port=9222 --remote-allow-origins=*'
+          # cadangan: kebijakan WebView2 per exe (dipakai walau aplikasi mengisi argumennya sendiri)
+          $kunci = 'HKCU:\Software\Policies\Microsoft\Edge\WebView2\AdditionalBrowserArguments'
+          New-Item -Force $kunci | Out-Null
+          New-ItemProperty -Force -Path $kunci -Name (Split-Path $env:APP -Leaf) -Value '--remote-debugging-port=9222 --remote-allow-origins=*' | Out-Null
           $p = Start-Process $env:APP -PassThru
           Start-Sleep 8
           try { "CDP: " + (Invoke-WebRequest http://127.0.0.1:9222/json/version -UseBasicParsing -TimeoutSec 10).Content | Tee-Object -Append uji/bukti/ringkasan.txt } catch { "CDP 9222: TIDAK menjawab ($($_.Exception.Message))" | Tee-Object -Append uji/bukti/ringkasan.txt }
+          Get-CimInstance Win32_Process -Filter "Name='msedgewebview2.exe'" | Select-Object -First 1 -ExpandProperty CommandLine | ForEach-Object { "argumen WebView2: " + ($_ -replace '^.*?(--remote-debugging-port=\d+|--embedded-browser-webview=1).*$','$1') } | Tee-Object -Append uji/bukti/ringkasan.txt
           node rilis/.github/uji/gui.mjs "$PWD\uji\video.mp4" "$PWD\uji\bukti\gui" *> uji/bukti/gui/gui.log
           $kode = $LASTEXITCODE
           Get-Content uji/bukti/gui/gui.log -Tail 12 | Tee-Object -Append uji/bukti/ringkasan.txt
