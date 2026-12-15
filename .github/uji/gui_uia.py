@@ -70,12 +70,15 @@ def langkah(nama, f):
 def cari(jenis, nama, detik, cocok_sebagian=False):
     akhir = time.time() + detik
     while time.time() < akhir:
-        w = jendela()
-        if w.Exists(1, 0.5):
-            kw = {'SubName': nama} if cocok_sebagian else {'Name': nama}
-            c = getattr(w, jenis)(searchDepth=40, **kw)
-            if c.Exists(1, 0.5):
-                return c
+        try:  # pohon UIA bisa berubah saat dibaca (galat COM sementara) → coba lagi
+            w = jendela()
+            if w.Exists(1, 0.5):
+                kw = {'SubName': nama} if cocok_sebagian else {'Name': nama}
+                c = getattr(w, jenis)(searchDepth=40, **kw)
+                if c.Exists(1, 0.5):
+                    return c
+        except Exception as e:  # noqa: BLE001
+            log('(coba lagi)', jenis, nama, str(e)[:120])
         time.sleep(1)
     raise RuntimeError(f'{jenis} "{nama}" tidak muncul dalam {detik} dtk')
 
@@ -100,10 +103,25 @@ langkah('coba-gratis', lambda: klik(cari('ButtonControl', 'Coba gratis dulu', 90
 
 
 def mulai_tanpa_key():
-    klik(cari('ButtonControl', 'Mulai tanpa key', 90, cocok_sebagian=True))
-    time.sleep(5)
-    foto('unduh-mesin')
-    cari('EditControl', 'Link video', 25 * 60)  # unduh mesin transkrip ±1,6 GB
+    # layar setelan awal bisa tidak muncul (aplikasi langsung ke Beranda; mesin transkrip diunduh saat proses)
+    akhir = time.time() + 120
+    while time.time() < akhir:
+        try:
+            w = jendela()
+            if w.EditControl(searchDepth=40, Name='Link video').Exists(1, 0.5):
+                log('Beranda langsung tampil (tanpa layar setelan awal)')
+                return
+            b = w.ButtonControl(searchDepth=40, SubName='Mulai tanpa key')
+            if b.Exists(1, 0.5):
+                klik(b)
+                time.sleep(5)
+                foto('unduh-mesin')
+                cari('EditControl', 'Link video', 25 * 60)  # unduh mesin transkrip ±1,6 GB
+                return
+        except Exception as e:  # noqa: BLE001
+            log('(coba lagi) setelan awal', str(e)[:120])
+        time.sleep(2)
+    raise RuntimeError('Beranda maupun "Mulai tanpa key" tidak muncul dalam 120 dtk')
 
 
 langkah('mulai-tanpa-key', mulai_tanpa_key)
@@ -130,10 +148,14 @@ TANDA_GAGAL = ('Proses berhenti', ' keluar ', 'Invalid argument', 'belum didukun
 
 
 def tunggu_hasil():
-    batas = time.time() + 40 * 60
+    batas = time.time() + 60 * 60  # termasuk unduh mesin transkrip ±1,6 GB
     foto_berikut = time.time() + 20
     while time.time() < batas:
-        teks = semua_teks(jendela(), 1500)
+        try:
+            teks = semua_teks(jendela(), 1500)
+        except Exception:  # noqa: BLE001
+            time.sleep(3)
+            continue
         gabung = '\n'.join(teks)
         if 'klip siap upload' in gabung:
             hasil['teksHasil'] = teks[:120]
@@ -145,7 +167,7 @@ def tunggu_hasil():
             foto('proses')
             foto_berikut = time.time() + 120
         time.sleep(5)
-    raise RuntimeError('belum selesai setelah 40 menit')
+    raise RuntimeError('belum selesai setelah 60 menit')
 
 
 langkah('tunggu-hasil', tunggu_hasil)
