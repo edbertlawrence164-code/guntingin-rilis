@@ -36,5 +36,5 @@ jobs:
           curl -sSfL -o g.dmg https://github.com/${{ github.repository }}/releases/download/v0.1.5/Guntingin-mac-intel.dmg
           hdiutil attach -quiet -nobrowse -mountpoint /tmp/g g.dmg
           mulai=$(date +%s)
-          ( timeout 1200 /tmp/g/Guntingin.app/Contents/MacOS/whisper-cli -m model.bin -f suara.wav -l id -t 4 -otxt -of hasil-metal 2>&1 | grep -E "system_info|ggml_metal|total time|error" | head -8 ) || true
+          ( perl -e 'alarm shift; exec @ARGV' 1200 /tmp/g/Guntingin.app/Contents/MacOS/whisper-cli -m model.bin -f suara.wav -l id -t 4 -otxt -of hasil-metal 2>&1 | grep -E "system_info|ggml_metal|total time|error" | head -8 ) || true
           echo "Metal: $(( $(date +%s) - mulai )) dtk"; cat hasil-metal.txt 2>/dev/null || echo "(tanpa hasil)"
