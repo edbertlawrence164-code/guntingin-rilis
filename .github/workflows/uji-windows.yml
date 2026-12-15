@@ -1,9 +1,10 @@
-name: Uji installer Windows
+name: Uji installer (Windows + Mac)
 
-# Uji asap installer yang SUDAH diterbitkan, di Windows bersih (runner GitHub), tanpa laptop:
-# pasang diam-diam → cek file & mesin bawaan → buka aplikasi (screenshot) → potong 1 video sungguhan memakai
-# mesin yang TERPASANG (transkrip whisper + render ffmpeg) → coba unduh 1 video YouTube → copot pasang.
-# Repo publik: log hanya ringkasan, tidak memakai/mencetak kunci apa pun selain deploy key hanya-baca untuk CLI mesin.
+# Uji installer yang SUDAH diterbitkan di komputer bersih (runner GitHub), tanpa laptop:
+# Windows: pasang diam-diam → cek file & mesin bawaan → robot menekan tombol aplikasi ASLI (Coba gratis → Mulai tanpa key →
+#          tempel video → Buat klip → Hasil) lewat WebView2 DevTools → CLI mesin dengan biner terpasang → coba link YouTube → copot.
+# Mac (Apple Silicon & Intel): pasang dari .dmg → mesin bawaan → buka aplikasi (screenshot) → CLI mesin dengan biner terpasang.
+# Statistik anonim aplikasi dimatikan sebelum dibuka (tidak mengotori data pemakaian). Repo publik: log hanya ringkasan.
 on:
   workflow_dispatch:
     inputs:
@@ -14,84 +15,237 @@ on:
 permissions:
   contents: read
 
+env:
+  NASKAH: |
+    Banyak orang mengira bikin konten pendek itu harus mahal. Padahal masalah utamanya bukan alat, tapi waktu.
+    Satu video podcast satu jam bisa menyimpan sepuluh momen menarik. Tapi memotongnya satu per satu bisa makan waktu seharian.
+    Coba bayangkan kalau kamu punya rekaman ngobrol santai dengan teman. Di menit kelima ada cerita lucu. Di menit dua puluh ada pendapat yang bikin orang debat.
+    Momen seperti itu yang biasanya ditonton sampai habis. Orang suka cerita yang dekat dengan hidup mereka sendiri.
+    Kesalahan paling sering adalah membuka video dengan basa-basi. Penonton sudah pergi sebelum inti ceritanya muncul.
+    Jadi mulai dari kalimat yang paling kuat. Taruh konflik atau pertanyaan di tiga detik pertama.
+    Lalu tambahkan subtitle yang jelas, karena sebagian besar orang menonton tanpa suara.
+    Terakhir, potong jeda yang terlalu panjang supaya ritmenya tetap cepat.
+    Kalau tiga hal ini kamu lakukan, video pendekmu jauh lebih enak ditonton. Sekarang tinggal konsisten setiap hari.
+
 jobs:
   windows:
     if: github.repository_owner == 'edbertlawrence164-code'
     runs-on: windows-latest
-    timeout-minutes: 60
+    timeout-minutes: 90
     defaults:
       run:
         shell: pwsh
     steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: .github/uji
+          persist-credentials: false
+          path: rilis
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
       - name: Unduh installer rilis + cek SHA-256
         env:
           VERSI: ${{ inputs.versi }}
         run: |
           if ($env:VERSI -notmatch '^\d+\.\d+\.\d+$') { throw "versi harus X.Y.Z" }
           $dasar = "https://github.com/${{ github.repository }}/releases/download/v$env:VERSI"
-          New-Item -ItemType Directory -Force uji | Out-Null
+          New-Item -ItemType Directory -Force uji/bukti | Out-Null
           Invoke-WebRequest "$dasar/Guntingin-windows-x64-setup.exe" -OutFile uji/setup.exe
+          Invoke-WebRequest "$dasar/SHA256SUMS" -OutFile uji/SHA256SUMS
           $sha = (Get-FileHash uji/setup.exe -Algorithm SHA256).Hash.ToLower()
-          $ukuran = (Get-Item uji/setup.exe).Length
-          "installer: $ukuran byte, sha256 $sha" | Tee-Object -Append uji/ringkasan.txt
-          try {
-            Invoke-WebRequest "$dasar/SHA256SUMS" -OutFile uji/SHA256SUMS
-            $baris = Get-Content uji/SHA256SUMS | Where-Object { $_ -match 'windows' } | Select-Object -First 1
-            if ($baris -and -not $baris.ToLower().StartsWith($sha)) { throw "SHA-256 installer TIDAK cocok dengan SHA256SUMS" }
-            "SHA256SUMS: cocok" | Tee-Object -Append uji/ringkasan.txt
-          } catch { if ($_.Exception.Message -match 'TIDAK cocok') { throw } ; "SHA256SUMS: tidak ada di rilis (dilewati)" | Tee-Object -Append uji/ringkasan.txt }
+          $baris = Get-Content uji/SHA256SUMS | Where-Object { $_ -match 'windows' } | Select-Object -First 1
+          if (-not $baris.ToLower().StartsWith($sha)) { throw "SHA-256 installer TIDAK cocok dengan SHA256SUMS" }
+          "versi $env:VERSI · installer $((Get-Item uji/setup.exe).Length) byte · SHA-256 cocok" | Tee-Object -Append uji/bukti/ringkasan.txt
 
       - name: Pasang diam-diam (/S)
         run: |
           $t = Measure-Command { Start-Process uji/setup.exe -ArgumentList '/S' -Wait }
-          $calon = @("$env:LOCALAPPDATA\Guntingin", "$env:ProgramFiles\Guntingin", "${env:ProgramFiles(x86)}\Guntingin")
+          $calon = @("$env:LOCALAPPDATA\Guntingin", "$env:ProgramFiles\Guntingin")
           $dir = $calon | Where-Object { Test-Path "$_\*.exe" } | Select-Object -First 1
-          if (-not $dir) { Get-ChildItem $env:LOCALAPPDATA -Directory | Select-Object -First 40 Name; throw "folder pasang Guntingin tidak ditemukan" }
-          "pasang: $([int]$t.TotalSeconds) dtk → $dir" | Tee-Object -Append uji/ringkasan.txt
+          if (-not $dir) { throw "folder pasang Guntingin tidak ditemukan" }
+          "pasang: $([int]$t.TotalSeconds) dtk → $dir" | Tee-Object -Append uji/bukti/ringkasan.txt
           "DIR=$dir" | Out-File -Append $env:GITHUB_ENV
-          Get-ChildItem $dir | Select-Object Name, Length | Format-Table -AutoSize | Out-String | Tee-Object -Append uji/ringkasan.txt
           foreach ($f in 'ffmpeg.exe','whisper-cli.exe','yt-dlp.exe','deno.exe') { if (-not (Test-Path "$dir\$f")) { throw "mesin bawaan hilang: $f" } }
           $app = Get-ChildItem $dir -Filter *.exe | Where-Object { $_.Name -notmatch '^(ffmpeg|whisper-cli|yt-dlp|deno|uninstall)' } | Select-Object -First 1
-          if (-not $app) { throw "exe aplikasi tidak ditemukan" }
           "APP=$($app.FullName)" | Out-File -Append $env:GITHUB_ENV
-          if (-not (Test-Path "$dir\fonts")) { throw "folder fonts tidak ikut terpasang" }
-          "fonts: $((Get-ChildItem "$dir\fonts" -Recurse -File).Count) file · emoji: $((Get-ChildItem "$dir\emoji" -Recurse -File -ErrorAction SilentlyContinue).Count) file" | Tee-Object -Append uji/ringkasan.txt
-          # pintasan Start Menu
+          "fonts: $((Get-ChildItem "$dir\fonts" -Recurse -File).Count) file · emoji: $((Get-ChildItem "$dir\emoji" -Recurse -File).Count) file" | Tee-Object -Append uji/bukti/ringkasan.txt
           $pintas = Get-ChildItem "$env:APPDATA\Microsoft\Windows\Start Menu\Programs" -Recurse -Filter 'Guntingin*.lnk' -ErrorAction SilentlyContinue
-          "pintasan Start Menu: $(if ($pintas) { 'ada' } else { 'TIDAK ada' })" | Tee-Object -Append uji/ringkasan.txt
+          "pintasan Start Menu: $(if ($pintas) { 'ada' } else { 'TIDAK ada' })" | Tee-Object -Append uji/bukti/ringkasan.txt
 
       - name: Mesin bawaan bisa dijalankan
         run: |
           $d = $env:DIR
-          "ffmpeg: " + ((& "$d\ffmpeg.exe" -hide_banner -version 2>&1 | Select-Object -First 1)) | Tee-Object -Append uji/ringkasan.txt
+          "ffmpeg: " + ((& "$d\ffmpeg.exe" -hide_banner -version 2>&1 | Select-Object -First 1)) | Tee-Object -Append uji/bukti/ringkasan.txt
           $f = (& "$d\ffmpeg.exe" -hide_banner -filters 2>&1 | Out-String)
-          "ffmpeg filter subtitles/ass (libass): $(if ($f -match ' ass ' -and $f -match ' subtitles ') { 'ada' } else { 'TIDAK ada' })" | Tee-Object -Append uji/ringkasan.txt
-          "yt-dlp: " + (& "$d\yt-dlp.exe" --version 2>&1 | Select-Object -First 1) | Tee-Object -Append uji/ringkasan.txt
-          "deno: " + (& "$d\deno.exe" --version 2>&1 | Select-Object -First 1) | Tee-Object -Append uji/ringkasan.txt
+          "ffmpeg libass: $(if ($f -match ' ass ' -and $f -match ' subtitles ') { 'ada' } else { 'TIDAK ada' })" | Tee-Object -Append uji/bukti/ringkasan.txt
+          "yt-dlp: " + (& "$d\yt-dlp.exe" --version 2>&1 | Select-Object -First 1) | Tee-Object -Append uji/bukti/ringkasan.txt
+          "deno: " + (& "$d\deno.exe" --version 2>&1 | Select-Object -First 1) | Tee-Object -Append uji/bukti/ringkasan.txt
           $w = (& "$d\whisper-cli.exe" --help 2>&1 | Out-String)
-          "whisper-cli: $(if ($w -match 'usage') { 'jalan' } else { 'TIDAK jalan' })" | Tee-Object -Append uji/ringkasan.txt
+          "whisper-cli: $(if ($w -match 'usage') { 'jalan' } else { 'TIDAK jalan' })" | Tee-Object -Append uji/bukti/ringkasan.txt
           $global:LASTEXITCODE = 0
+
+      - name: Buat video uji bersuara (Bahasa Indonesia)
+        run: |
+          $env:NASKAH | Out-File -Encoding utf8 uji/naskah.txt
+          python -m pip install --quiet edge-tts
+          python -m edge_tts --voice id-ID-ArdiNeural --file uji/naskah.txt --write-media uji/suara.mp3
+          if (-not (Test-Path uji/suara.mp3) -or (Get-Item uji/suara.mp3).Length -lt 10000) { throw "suara uji gagal dibuat (edge-tts)" }
+          & "$env:DIR\ffmpeg.exe" -hide_banner -loglevel error -y -f lavfi -i "testsrc2=size=1920x1080:rate=30" -i uji/suara.mp3 -shortest -c:v mpeg4 -q:v 4 -pix_fmt yuv420p -c:a aac uji/video.mp4
+          if (-not (Test-Path uji/video.mp4)) { throw "video uji gagal dibuat" }
+          "video uji: $([math]::Round((Get-Item uji/video.mp4).Length/1MB,1)) MB, " + ((& "$env:DIR\ffmpeg.exe" -hide_banner -i uji/video.mp4 2>&1 | Select-String 'Duration' | Select-Object -First 1).ToString().Trim()) | Tee-Object -Append uji/bukti/ringkasan.txt
+          $global:LASTEXITCODE = 0
+
+      - name: Robot memakai aplikasi asli (Coba gratis → Mulai tanpa key → Buat klip)
+        run: |
+          # statistik anonim dimatikan dulu supaya uji tidak terhitung sebagai pemakai
+          $data = "$env:LOCALAPPDATA\id.tuntun.clipperdesktop"
+          New-Item -ItemType Directory -Force $data | Out-Null
+          '{"i":"uji-ci","mati":true,"hariBuka":"","antre":[]}' | Out-File -Encoding ascii "$data\statistik.json"
+          Push-Location rilis/.github/uji; npm init -y *> $null; npm i --silent playwright-core@1.49.1 *> $null; Pop-Location
+          $env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS = '--remote-debugging-port=9222'
+          $p = Start-Process $env:APP -PassThru
+          node rilis/.github/uji/gui.mjs "$PWD\uji\video.mp4" "$PWD\uji\bukti\gui"
+          $kode = $LASTEXITCODE
+          $p.Refresh()
+          "aplikasi masih terbuka di akhir: $(-not $p.HasExited)" | Tee-Object -Append uji/bukti/ringkasan.txt
+          $klip = Get-ChildItem $env:USERPROFILE -Recurse -Filter *.mp4 -ErrorAction SilentlyContinue | Where-Object { $_.FullName -notmatch '\\uji\\|\\rilis\\|AppData\\Local\\Temp' -and $_.Name -notmatch 'sumber|pratinjau|^audio' -and $_.LastWriteTime -gt (Get-Date).AddHours(-2) }
+          "GUI: kode $kode · klip mp4 baru: $($klip.Count)" | Tee-Object -Append uji/bukti/ringkasan.txt
+          foreach ($k in $klip | Select-Object -First 4) {
+            $info = & "$env:DIR\ffmpeg.exe" -hide_banner -i $k.FullName 2>&1 | Select-String 'Duration|Video:' | ForEach-Object { $_.ToString().Trim() -replace ', bitrate.*','' -replace '\(.*?\)','' }
+            "  $($k.FullName.Replace($env:USERPROFILE,'~')): $([math]::Round($k.Length/1MB,1)) MB · $($info -join ' | ')" | Tee-Object -Append uji/bukti/ringkasan.txt
+          }
+          if ($klip.Count -ge 1) {
+            $satu = $klip | Sort-Object Length -Descending | Select-Object -First 1
+            Copy-Item $satu.FullName uji/bukti/contoh-klip-aplikasi.mp4
+            & "$env:DIR\ffmpeg.exe" -hide_banner -loglevel error -y -ss 4 -i $satu.FullName -frames:v 1 uji/bukti/frame-klip-aplikasi.png
+          }
+          if ($p -and -not $p.HasExited) { Stop-Process -Id $p.Id -Force }
+          Get-Process msedgewebview2 -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
+          if ($kode -ne 0 -or $klip.Count -lt 1) { throw "alur aplikasi gagal (lihat bukti/gui)" }
+          $global:LASTEXITCODE = 0
+
+      - name: Ambil CLI mesin (kode sumber, hanya baca)
+        if: always()
+        uses: actions/checkout@v4
+        with:
+          repository: edbertlawrence164-code/claude-office
+          ref: main
+          ssh-key: ${{ secrets.SUMBER_SSH_KEY }}
+          path: sumber
+          persist-credentials: false
+          sparse-checkout: |
+            clipper-desktop/mesin
+
+      - name: CLI mesin dengan biner TERPASANG (transkrip + momen offline + render)
+        if: always()
+        run: |
+          $m = Get-ChildItem "$env:LOCALAPPDATA\id.tuntun.clipperdesktop" -Recurse -Filter 'ggml-large-v3-turbo.bin' -ErrorAction SilentlyContinue | Select-Object -First 1
+          if ($m) { $env:WHISPER_MODEL = $m.FullName } else {
+            Invoke-WebRequest 'https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-large-v3-turbo.bin' -OutFile uji/model.bin; $env:WHISPER_MODEL = "$PWD\uji\model.bin" }
+          $env:FFMPEG = "$env:DIR\ffmpeg.exe"; $env:WHISPER = "$env:DIR\whisper-cli.exe"; $env:YTDLP = "$env:DIR\yt-dlp.exe"
+          $t = Measure-Command { node sumber/clipper-desktop/mesin/cli.js "$PWD\uji\video.mp4" --kerja "$PWD\uji\kerja" --keluar "$PWD\uji\hasil" --ai lokal *> uji/bukti/cli.log }
+          $kode = $LASTEXITCODE
+          $klip = Get-ChildItem uji/hasil -Filter *.mp4 -Recurse -ErrorAction SilentlyContinue
+          "CLI: kode $kode, $([int]$t.TotalSeconds) dtk, klip $($klip.Count)" | Tee-Object -Append uji/bukti/ringkasan.txt
+          Get-Content uji/bukti/cli.log -Tail 6 | Tee-Object -Append uji/bukti/ringkasan.txt
+          if ($kode -ne 0 -or $klip.Count -lt 1) { throw "CLI mesin gagal di Windows" }
+
+      - name: Coba unduh link YouTube (seperti aplikasi, deno bawaan)
+        if: always()
+        continue-on-error: true
+        run: |
+          $o = & "$env:DIR\yt-dlp.exe" --js-runtimes "deno:$env:DIR\deno.exe" -f 'bv*[vcodec^=avc1][height<=1080]+ba[ext=m4a]/bv*[height<=1080]+ba/b[height<=1080]/b' --ffmpeg-location "$env:DIR\ffmpeg.exe" --merge-output-format mp4 --no-playlist -o 'uji/yt.%(ext)s' 'https://www.youtube.com/watch?v=jNQXAC9IVRw' 2>&1 | Out-String
+          if (Test-Path uji/yt.mp4) { "YouTube: BERHASIL diunduh ($([math]::Round((Get-Item uji/yt.mp4).Length/1KB)) KB)" | Tee-Object -Append uji/bukti/ringkasan.txt }
+          else { "YouTube: GAGAL (runner GitHub sering diblokir YouTube, belum tentu masalah aplikasi): " + (($o -split "`n" | Select-String 'ERROR' | Select-Object -First 2) -join ' / ') | Tee-Object -Append uji/bukti/ringkasan.txt }
+          $global:LASTEXITCODE = 0
+
+      - name: Copot pasang diam-diam
+        if: always() && env.DIR != ''
+        run: |
+          Get-Process | Where-Object { $_.Path -like "$env:DIR*" } | Stop-Process -Force -ErrorAction SilentlyContinue
+          $u = Get-ChildItem $env:DIR -Filter 'uninstall*.exe' | Select-Object -First 1
+          if ($u) { Start-Process $u.FullName -ArgumentList '/S' -Wait; Start-Sleep 8 }
+          "copot pasang: $(if (Test-Path "$env:DIR\*.exe") { 'file MASIH ada' } else { 'bersih' })" | Tee-Object -Append uji/bukti/ringkasan.txt
+
+      - name: Ringkasan
+        if: always()
+        run: Get-Content uji/bukti/ringkasan.txt -ErrorAction SilentlyContinue
+
+      - name: Simpan bukti
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: uji-windows-${{ inputs.versi }}
+          retention-days: 14
+          path: uji/bukti
+
+  mac:
+    if: github.repository_owner == 'edbertlawrence164-code'
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: macos-latest
+            dmg: Guntingin-mac-apple-silicon.dmg
+          - os: macos-15-intel
+            dmg: Guntingin-mac-intel.dmg
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    steps:
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Unduh .dmg rilis + cek SHA-256
+        env:
+          VERSI: ${{ inputs.versi }}
+        run: |
+          [[ "$VERSI" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "versi harus X.Y.Z"; exit 1; }
+          mkdir -p uji/bukti
+          dasar="https://github.com/${{ github.repository }}/releases/download/v$VERSI"
+          curl -sSfL -o uji/app.dmg "$dasar/${{ matrix.dmg }}"
+          curl -sSfL -o uji/SHA256SUMS "$dasar/SHA256SUMS"
+          sha=$(shasum -a 256 uji/app.dmg | cut -c1-64)
+          grep -q "^$sha  ${{ matrix.dmg }}$" uji/SHA256SUMS || { echo "SHA-256 TIDAK cocok"; exit 1; }
+          echo "versi $VERSI · ${{ matrix.dmg }} $(stat -f %z uji/app.dmg) byte · SHA-256 cocok · $(uname -m) · macOS $(sw_vers -productVersion)" | tee -a uji/bukti/ringkasan.txt
+
+      - name: Pasang dari .dmg ke /Applications
+        run: |
+          titik=$(hdiutil attach -nobrowse -readonly uji/app.dmg | grep -o '/Volumes/.*' | head -1)
+          app=$(ls -d "$titik"/*.app | head -1)
+          cp -R "$app" /Applications/
+          hdiutil detach "$titik" -quiet
+          APP="/Applications/$(basename "$app")"
+          echo "APP=$APP" >> "$GITHUB_ENV"
+          echo "MACOS=$APP/Contents/MacOS" >> "$GITHUB_ENV"
+          echo "pasang: $APP" | tee -a uji/bukti/ringkasan.txt
+          ls "$APP/Contents/MacOS" | tee -a uji/bukti/ringkasan.txt
+          echo "fonts: $(find "$APP/Contents/Resources/fonts" -type f | wc -l | tr -d ' ') file" | tee -a uji/bukti/ringkasan.txt
+          codesign -dv "$APP" 2>&1 | grep -E 'Signature|Identifier' | tee -a uji/bukti/ringkasan.txt || true
+          for f in ffmpeg whisper-cli yt-dlp deno; do [ -x "$APP/Contents/MacOS/$f" ] || { echo "mesin bawaan hilang: $f"; exit 1; }; done
+
+      - name: Mesin bawaan bisa dijalankan
+        run: |
+          M="$MACOS"
+          echo "ffmpeg: $("$M/ffmpeg" -hide_banner -version | head -1)" | tee -a uji/bukti/ringkasan.txt
+          "$M/ffmpeg" -hide_banner -filters 2>/dev/null | grep -q ' subtitles ' && echo "ffmpeg libass: ada" | tee -a uji/bukti/ringkasan.txt || echo "ffmpeg libass: TIDAK ada" | tee -a uji/bukti/ringkasan.txt
+          echo "yt-dlp: $("$M/yt-dlp" --version 2>&1 | head -1)" | tee -a uji/bukti/ringkasan.txt
+          echo "deno: $("$M/deno" --version 2>&1 | head -1)" | tee -a uji/bukti/ringkasan.txt
+          "$M/whisper-cli" --help 2>&1 | grep -qi usage && echo "whisper-cli: jalan" | tee -a uji/bukti/ringkasan.txt || { echo "whisper-cli: TIDAK jalan" | tee -a uji/bukti/ringkasan.txt; exit 1; }
 
       - name: Buka aplikasi + screenshot
         run: |
-          Add-Type -AssemblyName System.Windows.Forms, System.Drawing
-          $p = Start-Process $env:APP -PassThru
-          Start-Sleep 35
-          $p.Refresh()
-          $hidup = -not $p.HasExited
-          $judul = (Get-Process -Id $p.Id -ErrorAction SilentlyContinue).MainWindowTitle
-          $wv = (Get-Process msedgewebview2 -ErrorAction SilentlyContinue | Measure-Object).Count
-          "aplikasi: $(if ($hidup) { 'TERBUKA' } else { "TERTUTUP (kode $($p.ExitCode))" }) · judul jendela '$judul' · proses WebView2: $wv" | Tee-Object -Append uji/ringkasan.txt
-          try {
-            $b = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
-            $bmp = New-Object System.Drawing.Bitmap $b.Width, $b.Height
-            $g = [System.Drawing.Graphics]::FromImage($bmp)
-            $g.CopyFromScreen($b.Location, [System.Drawing.Point]::Empty, $b.Size)
-            $bmp.Save("$PWD\uji\layar-aplikasi.png")
-          } catch { "screenshot: tidak bisa ($($_.Exception.Message))" | Tee-Object -Append uji/ringkasan.txt }
-          if ($hidup) { Stop-Process -Id $p.Id -Force }
-          Get-Process msedgewebview2 -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
-          if (-not $hidup) { throw "aplikasi tertutup sendiri sebelum 35 dtk" }
+          data="$HOME/Library/Application Support/id.tuntun.clipperdesktop"
+          mkdir -p "$data" && echo '{"i":"uji-ci","mati":true,"hariBuka":"","antre":[]}' > "$data/statistik.json"
+          open "$APP"
+          sleep 40
+          if pgrep -f "$MACOS/" > /dev/null; then echo "aplikasi: TERBUKA" | tee -a uji/bukti/ringkasan.txt; else echo "aplikasi: TERTUTUP sendiri" | tee -a uji/bukti/ringkasan.txt; fi
+          screencapture -x uji/bukti/layar-aplikasi.png || echo "screenshot: tidak bisa" | tee -a uji/bukti/ringkasan.txt
+          pgrep -f "$MACOS/" > /dev/null || exit 1
+          pkill -f "$MACOS/" || true
 
       - name: Ambil CLI mesin (kode sumber, hanya baca)
         uses: actions/checkout@v4
@@ -104,95 +258,38 @@ jobs:
           sparse-checkout: |
             clipper-desktop/mesin
 
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 22
-
-      - name: Model whisper (sama dengan aplikasi)
-        uses: actions/cache@v4
-        with:
-          path: model
-          key: whisper-ggml-large-v3-turbo
-
-      - name: Buat video uji bersuara (Bahasa Indonesia)
+      - name: Potong video memakai mesin TERPASANG
         run: |
-          if (-not (Test-Path model/ggml-large-v3-turbo.bin)) {
-            New-Item -ItemType Directory -Force model | Out-Null
-            Invoke-WebRequest 'https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-large-v3-turbo.bin' -OutFile model/ggml-large-v3-turbo.bin
-          }
-          $teks = @'
-          Banyak orang mengira bikin konten pendek itu harus mahal. Padahal masalah utamanya bukan alat, tapi waktu.
-          Satu video podcast satu jam bisa menyimpan sepuluh momen menarik. Tapi memotongnya satu per satu bisa makan waktu seharian.
-          Coba bayangkan kalau kamu punya rekaman ngobrol santai dengan teman. Di menit kelima ada cerita lucu. Di menit dua puluh ada pendapat yang bikin orang debat.
-          Momen seperti itu yang biasanya ditonton sampai habis. Orang suka cerita yang dekat dengan hidup mereka sendiri.
-          Kesalahan paling sering adalah membuka video dengan basa-basi. Penonton sudah pergi sebelum inti ceritanya muncul.
-          Jadi mulai dari kalimat yang paling kuat. Taruh konflik atau pertanyaan di tiga detik pertama.
-          Lalu tambahkan subtitle yang jelas, karena sebagian besar orang menonton tanpa suara.
-          Terakhir, potong jeda yang terlalu panjang supaya ritmenya tetap cepat.
-          Kalau tiga hal ini kamu lakukan, video pendekmu jauh lebih enak ditonton. Sekarang tinggal konsisten setiap hari.
-          '@
-          $teks | Out-File -Encoding utf8 uji/naskah.txt
-          python -m pip install --quiet edge-tts
-          python -m edge_tts --voice id-ID-ArdiNeural --file uji/naskah.txt --write-media uji/suara.mp3
-          if (-not (Test-Path uji/suara.mp3) -or (Get-Item uji/suara.mp3).Length -lt 10000) {
-            "suara: edge-tts gagal → suara Windows (SAPI)" | Tee-Object -Append uji/ringkasan.txt
-            Add-Type -AssemblyName System.Speech
-            $s = New-Object System.Speech.Synthesis.SpeechSynthesizer
-            $s.SetOutputToWaveFile("$PWD\uji\suara.wav"); $s.Speak($teks); $s.Dispose()
-            $suara = 'uji/suara.wav'
-          } else { $suara = 'uji/suara.mp3'; "suara: edge-tts id-ID" | Tee-Object -Append uji/ringkasan.txt }
-          & "$env:DIR\ffmpeg.exe" -hide_banner -loglevel error -y -f lavfi -i "testsrc2=size=1920x1080:rate=30" -i $suara -shortest -c:v libx264 -pix_fmt yuv420p -c:a aac uji/video.mp4
-          $dur = & "$env:DIR\ffmpeg.exe" -hide_banner -i uji/video.mp4 2>&1 | Select-String 'Duration' | Select-Object -First 1
-          "video uji: $dur" | Tee-Object -Append uji/ringkasan.txt
-          $global:LASTEXITCODE = 0
+          python3 -m pip install --quiet --break-system-packages edge-tts 2>/dev/null || python3 -m pip install --quiet edge-tts
+          printf '%s' "$NASKAH" > uji/naskah.txt
+          python3 -m edge_tts --voice id-ID-ArdiNeural --file uji/naskah.txt --write-media uji/suara.mp3
+          "$MACOS/ffmpeg" -hide_banner -loglevel error -y -f lavfi -i "testsrc2=size=1920x1080:rate=30" -i uji/suara.mp3 -shortest -c:v mpeg4 -q:v 4 -pix_fmt yuv420p -c:a aac uji/video.mp4
+          curl -sSfL -o uji/model.bin https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-large-v3-turbo.bin
+          mulai=$(date +%s); kode=0
+          FFMPEG="$MACOS/ffmpeg" WHISPER="$MACOS/whisper-cli" YTDLP="$MACOS/yt-dlp" WHISPER_MODEL="$PWD/uji/model.bin" \
+            node sumber/clipper-desktop/mesin/cli.js "$PWD/uji/video.mp4" --kerja "$PWD/uji/kerja" --keluar "$PWD/uji/hasil" --ai lokal > uji/bukti/cli.log 2>&1 || kode=$?
+          n=$(find uji/hasil -name '*.mp4' | wc -l | tr -d ' ')
+          echo "CLI: kode $kode, $(( $(date +%s) - mulai )) dtk, klip $n" | tee -a uji/bukti/ringkasan.txt
+          tail -6 uji/bukti/cli.log | tee -a uji/bukti/ringkasan.txt
+          satu=$(find uji/hasil -name '*.mp4' | head -1)
+          [ -n "$satu" ] && "$MACOS/ffmpeg" -hide_banner -loglevel error -y -ss 4 -i "$satu" -frames:v 1 uji/bukti/frame-klip.png
+          [ "$kode" = 0 ] && [ "$n" -ge 1 ]
 
-      - name: Potong video memakai mesin TERPASANG (transkrip + momen offline + render)
-        env:
-          WHISPER_MODEL: ${{ github.workspace }}\model\ggml-large-v3-turbo.bin
-        run: |
-          $env:FFMPEG = "$env:DIR\ffmpeg.exe"; $env:WHISPER = "$env:DIR\whisper-cli.exe"; $env:YTDLP = "$env:DIR\yt-dlp.exe"
-          $t = Measure-Command { node sumber/clipper-desktop/mesin/cli.js "$PWD\uji\video.mp4" --kerja "$PWD\uji\kerja" --keluar "$PWD\uji\hasil" --ai lokal --durasi pendek *> uji/cli.log }
-          $kode = $LASTEXITCODE
-          Get-Content uji/cli.log -Tail 15 | Tee-Object -Append uji/ringkasan.txt
-          "CLI: kode $kode, $([int]$t.TotalSeconds) dtk" | Tee-Object -Append uji/ringkasan.txt
-          $klip = Get-ChildItem uji/hasil -Filter *.mp4 -Recurse -ErrorAction SilentlyContinue
-          "klip jadi: $($klip.Count)" | Tee-Object -Append uji/ringkasan.txt
-          foreach ($k in $klip | Select-Object -First 3) {
-            $info = & "$env:DIR\ffmpeg.exe" -hide_banner -i $k.FullName 2>&1 | Select-String 'Duration|Video:' | ForEach-Object { $_.ToString().Trim() }
-            "  $($k.Name): $([math]::Round($k.Length/1MB,1)) MB · $($info -join ' | ')" | Tee-Object -Append uji/ringkasan.txt
-          }
-          if ($kode -ne 0 -or $klip.Count -lt 1) { throw "mesin gagal memotong video di Windows" }
-          $satu = $klip | Select-Object -First 1
-          & "$env:DIR\ffmpeg.exe" -hide_banner -loglevel error -y -ss 3 -i $satu.FullName -frames:v 1 uji/frame-klip.png
-          Copy-Item $satu.FullName uji/contoh-klip.mp4
-
-      - name: Coba unduh link YouTube (seperti aplikasi, deno bawaan)
+      - name: Coba unduh link YouTube (deno bawaan)
         continue-on-error: true
         run: |
-          $o = & "$env:DIR\yt-dlp.exe" --js-runtimes "deno:$env:DIR\deno.exe" -f 'bv*[vcodec^=avc1][height<=1080]+ba[ext=m4a]/bv*[height<=1080]+ba/b[height<=1080]/b' --ffmpeg-location "$env:DIR\ffmpeg.exe" --merge-output-format mp4 --no-playlist -o 'uji/yt.%(ext)s' 'https://www.youtube.com/watch?v=jNQXAC9IVRw' 2>&1 | Out-String
-          if (Test-Path uji/yt.mp4) { "YouTube: BERHASIL diunduh ($([math]::Round((Get-Item uji/yt.mp4).Length/1KB)) KB)" | Tee-Object -Append uji/ringkasan.txt }
-          else { "YouTube: GAGAL (runner GitHub sering diblokir YouTube, belum tentu masalah aplikasi): " + ($o -split "`n" | Select-String 'ERROR' | Select-Object -First 2) | Tee-Object -Append uji/ringkasan.txt }
-
-      - name: Copot pasang diam-diam
-        if: always() && env.DIR != ''
-        run: |
-          $u = Get-ChildItem $env:DIR -Filter 'uninstall*.exe' | Select-Object -First 1
-          if ($u) { Start-Process $u.FullName -ArgumentList '/S' -Wait; Start-Sleep 5 }
-          "copot pasang: $(if (Test-Path "$env:DIR\*.exe") { 'file MASIH ada' } else { 'bersih' })" | Tee-Object -Append uji/ringkasan.txt
+          if "$MACOS/yt-dlp" --js-runtimes "deno:$MACOS/deno" -f 'bv*[vcodec^=avc1][height<=1080]+ba[ext=m4a]/bv*[height<=1080]+ba/b[height<=1080]/b' --ffmpeg-location "$MACOS/ffmpeg" --merge-output-format mp4 --no-playlist -o 'uji/yt.%(ext)s' 'https://www.youtube.com/watch?v=jNQXAC9IVRw' > uji/yt.log 2>&1 && [ -f uji/yt.mp4 ]; then
+            echo "YouTube: BERHASIL diunduh" | tee -a uji/bukti/ringkasan.txt
+          else echo "YouTube: GAGAL (runner sering diblokir YouTube): $(grep ERROR uji/yt.log | head -2 | tr '\n' ' ')" | tee -a uji/bukti/ringkasan.txt; fi
 
       - name: Ringkasan
         if: always()
-        run: Get-Content uji/ringkasan.txt -ErrorAction SilentlyContinue
+        run: cat uji/bukti/ringkasan.txt || true
 
       - name: Simpan bukti
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: uji-windows-${{ inputs.versi }}
+          name: uji-${{ matrix.os }}-${{ inputs.versi }}
           retention-days: 14
-          path: |
-            uji/ringkasan.txt
-            uji/layar-aplikasi.png
-            uji/frame-klip.png
-            uji/contoh-klip.mp4
-            uji/cli.log
+          path: uji/bukti
