@@ -114,7 +114,7 @@ jobs:
           Get-Content uji/bukti/gui/gui.log -Tail 12 | Tee-Object -Append uji/bukti/ringkasan.txt
           $p.Refresh()
           "aplikasi masih terbuka di akhir: $(-not $p.HasExited)" | Tee-Object -Append uji/bukti/ringkasan.txt
-          $klip = Get-ChildItem $env:USERPROFILE -Recurse -Filter *.mp4 -ErrorAction SilentlyContinue | Where-Object { $_.FullName -notmatch '\\uji\\|\\rilis\\|AppData\\Local\\Temp' -and $_.Name -notmatch 'sumber|pratinjau|^audio' -and $_.LastWriteTime -gt (Get-Date).AddHours(-2) }
+          $klip = @("$env:USERPROFILE\Videos", "$env:USERPROFILE\Documents", "$env:LOCALAPPDATA\id.tuntun.clipperdesktop", "$env:APPDATA\id.tuntun.clipperdesktop") | Where-Object { Test-Path $_ } | ForEach-Object { Get-ChildItem $_ -Recurse -Force -Filter *.mp4 -ErrorAction SilentlyContinue } | Where-Object { $_.FullName -notmatch '\\uji\\|\\rilis\\|AppData\\Local\\Temp' -and $_.Name -notmatch 'sumber|pratinjau|^audio' -and $_.LastWriteTime -gt (Get-Date).AddHours(-2) }
           "GUI: kode $kode · klip mp4 baru: $($klip.Count)" | Tee-Object -Append uji/bukti/ringkasan.txt
           foreach ($k in $klip | Select-Object -First 4) {
             $info = & "$env:DIR\ffmpeg.exe" -hide_banner -i $k.FullName 2>&1 | Select-String 'Duration|Video:' | ForEach-Object { $_.ToString().Trim() -replace ', bitrate.*','' -replace '\(.*?\)','' }
