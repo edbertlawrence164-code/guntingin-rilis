@@ -1,0 +1,27 @@
+name: Cek lisensi uji CI
+
+# Cek cepat (±10 dtk) apakah rahasia GUNTINGIN_LISENSI_CI terisi & dikenal server lisensi, TANPA mendaftarkan perangkat
+# (POST /cek dengan id perangkat nol → "dilepas" = kode dikenal). Kode tidak pernah dicetak (GitHub juga menyamarkannya).
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  cek:
+    if: github.repository_owner == 'edbertlawrence164-code'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Rahasia terisi + dikenal server
+        env:
+          KODE: ${{ secrets.GUNTINGIN_LISENSI_CI }}
+        run: |
+          if [ -z "$KODE" ]; then echo "rahasia GUNTINGIN_LISENSI_CI: KOSONG"; exit 1; fi
+          echo "rahasia GUNTINGIN_LISENSI_CI: terisi (${#KODE} huruf)"
+          s=$(curl -sS -m 30 -X POST -H 'Content-Type: application/json' \
+            -d "{\"kode\":\"$KODE\",\"perangkat\":\"00000000000000000000000000000000\"}" \
+            https://tuntunagency.id/api/publik/guntingin/cek | grep -o '"status":"[a-z-]*"')
+          echo "server lisensi: $s (dilepas = kode dikenal, tidak-dikenal = salah)"
+          [ "$s" = '"status":"dilepas"' ]
