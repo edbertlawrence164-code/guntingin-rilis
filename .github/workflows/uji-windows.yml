@@ -1,9 +1,12 @@
 name: Uji installer (Windows + Mac)
 
 # Uji installer yang SUDAH diterbitkan di komputer bersih (runner GitHub), tanpa laptop:
-# Windows: pasang diam-diam → cek file & mesin bawaan → robot menekan tombol aplikasi ASLI (Coba gratis → Mulai tanpa key →
-#          tempel video → Buat klip → Hasil) lewat WebView2 DevTools → CLI mesin dengan biner terpasang → coba link YouTube → copot.
-# Mac (Apple Silicon & Intel): pasang dari .dmg → mesin bawaan → buka aplikasi (screenshot) → CLI mesin dengan biner terpasang.
+# Windows: pasang diam-diam → cek file & mesin bawaan → robot menekan tombol aplikasi ASLI lewat Windows UI Automation
+#          (Aktifkan lisensi → Mulai tanpa key → tempel video → Basic → Buat klip → Hasil → Lepas lisensi) → lisensi dilepas lagi
+#          lewat server (selalu) → CLI mesin dengan biner terpasang → coba link YouTube → copot.
+#          Sejak 0.1.8 tanpa versi coba: robot memakai 1 lisensi UJI khusus CI (rahasia GUNTINGIN_LISENSI_CI, Rp0, bukan penjualan;
+#          dibuat tugas VPS lisensi-ci-v1). Kode hanya lewat env, tidak dicetak, tidak tertangkap screenshot.
+# Mac (Apple Silicon & Intel): pasang dari .dmg → mesin bawaan → buka aplikasi (screenshot layar aktivasi) → CLI mesin terpasang.
 # Statistik anonim aplikasi dimatikan sebelum dibuka (tidak mengotori data pemakaian). Repo publik: log hanya ringkasan.
 on:
   workflow_dispatch:
@@ -99,7 +102,9 @@ jobs:
           "video uji: $([math]::Round((Get-Item uji/video.mp4).Length/1MB,1)) MB, " + ((& "$env:DIR\ffmpeg.exe" -hide_banner -i uji/video.mp4 2>&1 | Select-String 'Duration' | Select-Object -First 1).ToString().Trim()) | Tee-Object -Append uji/bukti/ringkasan.txt
           $global:LASTEXITCODE = 0
 
-      - name: Robot memakai aplikasi asli (Coba gratis → Mulai tanpa key → Buat klip)
+      - name: Robot memakai aplikasi asli (Aktifkan lisensi → Mulai tanpa key → Basic → Buat klip → Lepas)
+        env:
+          GUNTINGIN_LISENSI_CI: ${{ secrets.GUNTINGIN_LISENSI_CI }}
         run: |
           # statistik anonim dimatikan dulu supaya uji tidak terhitung sebagai pemakai
           $data = "$env:LOCALAPPDATA\id.tuntun.clipperdesktop"
@@ -128,6 +133,23 @@ jobs:
           if ($p -and -not $p.HasExited) { Stop-Process -Id $p.Id -Force }
           Get-Process msedgewebview2 -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
           if ($kode -ne 0 -or $klip.Count -lt 1) { throw "alur aplikasi gagal (lihat bukti/gui)" }
+          $global:LASTEXITCODE = 0
+
+      - name: Lepas lisensi uji dari runner ini (selalu)
+        if: always()
+        env:
+          GUNTINGIN_LISENSI_CI: ${{ secrets.GUNTINGIN_LISENSI_CI }}
+        run: |
+          # id perangkat = cara aplikasi (lisensi.rs): sha256("guntingin-perangkat-v1:" + MachineGuid) 32 huruf hex pertama
+          if (-not $env:GUNTINGIN_LISENSI_CI) { "lisensi CI: rahasia kosong, tidak ada yang dilepas" | Tee-Object -Append uji/bukti/ringkasan.txt; exit 0 }
+          $guid = (Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Cryptography').MachineGuid.Trim()
+          $b = [System.Security.Cryptography.SHA256]::Create().ComputeHash([System.Text.Encoding]::UTF8.GetBytes("guntingin-perangkat-v1:$guid"))
+          $id = (-join ($b | ForEach-Object { $_.ToString('x2') })).Substring(0, 32)
+          $isi = @{ kode = $env:GUNTINGIN_LISENSI_CI; perangkat = $id } | ConvertTo-Json -Compress
+          $u = 'https://tuntunagency.id/api/publik/guntingin'
+          try { $c = Invoke-RestMethod -Method Post -Uri "$u/cek" -ContentType 'application/json' -Body $isi -TimeoutSec 30; $st = $c.status } catch { $st = "galat $($_.Exception.Response.StatusCode.value__)" }
+          try { $l = Invoke-RestMethod -Method Post -Uri "$u/lepas" -ContentType 'application/json' -Body $isi -TimeoutSec 30; $hl = if ($l.sudah) { 'tidak terdaftar (sudah lepas)' } else { "dilepas, sisa perangkat $($l.terpakai)" } } catch { $hl = "GAGAL HTTP $($_.Exception.Response.StatusCode.value__)" }
+          "lisensi CI di runner ini: status sebelum = $st · lepas: $hl" | Tee-Object -Append uji/bukti/ringkasan.txt
           $global:LASTEXITCODE = 0
 
       - name: Ambil CLI mesin (kode sumber, hanya baca)
@@ -240,7 +262,7 @@ jobs:
           echo "deno: $("$M/deno" --version 2>&1 | head -1)" | tee -a uji/bukti/ringkasan.txt
           "$M/whisper-cli" --help 2>&1 | grep -qi usage && echo "whisper-cli: jalan" | tee -a uji/bukti/ringkasan.txt || { echo "whisper-cli: TIDAK jalan" | tee -a uji/bukti/ringkasan.txt; exit 1; }
 
-      - name: Buka aplikasi + screenshot
+      - name: Buka aplikasi + screenshot (layar Aktifkan lisensi, tanpa lisensi)
         run: |
           data="$HOME/Library/Application Support/id.tuntun.clipperdesktop"
           mkdir -p "$data" && echo '{"i":"uji-ci","mati":true,"hariBuka":"","antre":[]}' > "$data/statistik.json"

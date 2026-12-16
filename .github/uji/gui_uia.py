@@ -1,6 +1,8 @@
 # Uji GUI Guntingin di Windows (runner GitHub) lewat Windows UI Automation — aplikasi ASLI yang terpasang, tanpa DevTools
 # (wry/Tauri selalu mengisi argumen WebView2 sendiri, jadi port DevTools tidak bisa dibuka dari luar; 15 Des 2026).
-# Alur pembeli baru: Coba gratis dulu → Mulai tanpa key (unduh mesin transkrip) → tempel video → Lanjut → Buat klip → Hasil.
+# Alur pembeli (sejak 0.1.8 TANPA versi coba): Aktifkan lisensi (kode lisensi uji CI dari env GUNTINGIN_LISENSI_CI) → Mulai tanpa
+# key (unduh mesin transkrip) → tempel video → Lanjut → Basic → Buat klip → Hasil → Lisensi → Lepas dari laptop ini.
+# Kode lisensi TIDAK pernah dicetak / masuk argumen / tertangkap screenshot (kolom dikosongkan dulu sebelum foto galat).
 # pakai: python gui_uia.py <path video> <folder bukti>
 import json, os, sys, time
 import uiautomation as ua
@@ -99,7 +101,54 @@ time.sleep(5)
 foto('buka')
 hasil['teksAwal'] = semua_teks(jendela(), 80)
 
-langkah('coba-gratis', lambda: klik(cari('ButtonControl', 'Coba gratis dulu', 90)))
+KODE = os.environ.get('GUNTINGIN_LISENSI_CI', '').strip()
+
+
+def kolom_kode():
+    return cari('EditControl', 'GT-XXXX-XXXX-XXXX', 90)
+
+
+def kosongkan_kode():
+    try:
+        e = jendela().EditControl(searchDepth=40, Name='GT-XXXX-XXXX-XXXX')
+        if e.Exists(1, 0.3):
+            e.Click(simulateMove=False)
+            ua.SendKeys('{Ctrl}a{Del}', waitTime=0.3)
+    except Exception:  # noqa: BLE001
+        pass
+
+
+def aktivasi():
+    if not KODE:
+        raise RuntimeError('rahasia GUNTINGIN_LISENSI_CI kosong (tugas VPS lisensi-ci belum jalan?)')
+    try:
+        e = kolom_kode()
+        e.Click(simulateMove=False)
+        time.sleep(0.5)
+        ua.SendKeys('{Ctrl}a{Del}', waitTime=0.2)
+        ua.SendKeys(KODE, interval=0.02, waitTime=0.5)
+        time.sleep(1)
+        klik(cari('ButtonControl', 'Aktifkan', 30))
+        akhir = time.time() + 90
+        while time.time() < akhir:
+            teks = semua_teks(jendela(), 400)
+            if 'Aktifkan lisensi' not in teks:
+                hasil['sesudahAktivasi'] = teks[:30]
+                return
+            salah = [t for t in teks if any(k in t for k in ('gagal', 'Gagal', 'tidak', 'Terlalu', 'sudah aktif', 'Coba lagi'))]
+            salah = [t for t in salah if not t.startswith('Tempel kode') and 'sekali bayar' not in t]
+            if salah:
+                raise RuntimeError('aktivasi ditolak: ' + ' | '.join(salah[:3]))
+            time.sleep(2)
+        raise RuntimeError('layar Aktifkan lisensi masih tampil 90 dtk setelah klik Aktifkan')
+    except Exception:
+        kosongkan_kode()  # kode tidak boleh tertangkap screenshot galat
+        raise
+
+
+langkah('aktivasi', aktivasi)
+time.sleep(3)
+foto('sesudah-aktivasi')
 
 
 def mulai_tanpa_key():
@@ -140,6 +189,23 @@ def tempel():
 
 langkah('tempel-video', tempel)
 time.sleep(3)
+
+
+def pilih_basic():
+    # Atur klip 0.1.8: 2 fitur utama (radio) Basic | Campaign; Basic = bawaan, diklik untuk memastikan
+    try:
+        c = cari('RadioButtonControl', 'Klip biasa dari video panjang', 30, cocok_sebagian=True)
+    except RuntimeError:
+        c = cari('ButtonControl', 'Klip biasa dari video panjang', 10, cocok_sebagian=True)
+    klik(c)
+    time.sleep(1)
+    try:
+        hasil['basicTerpilih'] = bool(c.GetSelectionItemPattern().IsSelected)
+    except Exception:  # noqa: BLE001
+        hasil['basicTerpilih'] = None
+
+
+langkah('pilih-basic', pilih_basic)
 foto('atur')
 def buat_klip():
     # menu samping juga bernama "Buat klip" (kembali ke Beranda) → pakai tombol "Buat klip" TERAKHIR di pohon (panel Atur)
@@ -193,4 +259,21 @@ def tunggu_hasil():
 langkah('tunggu-hasil', tunggu_hasil)
 time.sleep(3)
 foto('hasil')
+
+
+def lepas_lisensi():
+    # menu lisensi menampilkan sebagian kode → TIDAK difoto; sukses = layar Aktifkan lisensi tampil lagi
+    klik(cari('ButtonControl', 'Lisensi', 30))
+    time.sleep(2)
+    klik(cari('ButtonControl', 'Lepas dari laptop ini', 30))
+    akhir = time.time() + 60
+    while time.time() < akhir:
+        if 'Aktifkan lisensi' in semua_teks(jendela(), 400):
+            return
+        time.sleep(2)
+    raise RuntimeError('layar Aktifkan lisensi tidak kembali 60 dtk setelah Lepas')
+
+
+langkah('lepas-lisensi', lepas_lisensi)
+foto('sesudah-lepas')
 selesai(0)
