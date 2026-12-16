@@ -198,11 +198,13 @@ jobs:
           "$WH" --help > /dev/null 2>&1 || true
           echo "OK: LGPL + libass"
 
-      - name: Pasang paket & ikon
+      - name: Pasang paket (ikon dari src-tauri/icons)
         shell: bash
         run: |
           npm ci --no-audit --no-fund
-          npx tauri icon scripts/ikon.png > /dev/null
+          # ikon TIDAK dibuat ulang lagi (16 Des 2026): src-tauri/icons di claude-office sudah logo G emas (15 Des 2026);
+          # dulu `tauri icon scripts/ikon.png` menimpanya dengan ikon lama kuning → 0.1.7/0.1.8 masih berikon lama.
+          test -s src-tauri/icons/icon.ico && test -s src-tauri/icons/icon.icns || { echo "GAGAL: ikon src-tauri/icons tidak ada"; exit 1; }
 
       # Log repo publik terbuka: hanya ringkasan uji yang dicetak (detail hanya bila gagal)
       - name: Uji mesin JS
