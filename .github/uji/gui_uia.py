@@ -1,7 +1,7 @@
 # Uji GUI Guntingin di Windows (runner GitHub) lewat Windows UI Automation — aplikasi ASLI yang terpasang, tanpa DevTools
 # (wry/Tauri selalu mengisi argumen WebView2 sendiri, jadi port DevTools tidak bisa dibuka dari luar; 15 Des 2026).
 # Alur pembeli (sejak 0.1.8 TANPA versi coba): Aktifkan lisensi (kode lisensi uji CI dari env GUNTINGIN_LISENSI_CI) → Mulai tanpa
-# key (unduh mesin transkrip) → tempel video → Lanjut → Basic → Buat klip → Hasil → Lisensi → Lepas dari laptop ini.
+# key (unduh mesin transkrip) → Lewati panduan pertama (0.1.9+) → tempel video → Lanjut → Basic → Buat klip → Hasil → Lisensi → Lepas dari laptop ini.
 # Kode lisensi TIDAK pernah dicetak / masuk argumen / tertangkap screenshot (kolom dikosongkan dulu sebelum foto galat).
 # pakai: python gui_uia.py <path video> <folder bukti>
 import json, os, sys, time
@@ -175,6 +175,39 @@ def mulai_tanpa_key():
 
 langkah('mulai-tanpa-key', mulai_tanpa_key)
 foto('beranda')
+
+
+def lewati_tur():
+    # 0.1.9+: "Panduan pertama" (tur 3 langkah) tampil sekali sesudah lisensi aktif & mesin transkrip siap. Kartunya punya
+    # tombol "Lanjut" sendiri (bentrok dengan tombol Lanjut Beranda) → robot menekan "Lewati" seperti pembeli yang melewatinya.
+    # Versi lama tanpa tur: tombol tidak muncul dalam 30 dtk → lanjut biasa. Perilaku aplikasi untuk pembeli tidak diubah.
+    akhir = time.time() + 30
+    while time.time() < akhir:
+        try:
+            b = jendela().ButtonControl(searchDepth=40, Name='Lewati')
+            if b.Exists(1, 0.5):
+                hasil['tur'] = 'tampil'
+                foto('tur')
+                klik(b)
+                for _ in range(10):
+                    time.sleep(1)
+                    if not jendela().ButtonControl(searchDepth=40, Name='Lewati').Exists(0.5, 0.2):
+                        hasil['tur'] = 'dilewati'
+                        return
+                ua.SendKeys('{Esc}', waitTime=1)  # cadangan: Esc juga menutup tur
+                if jendela().ButtonControl(searchDepth=40, Name='Lewati').Exists(1, 0.3):
+                    raise RuntimeError('panduan pertama tidak tertutup sesudah Lewati / Esc')
+                hasil['tur'] = 'dilewati (Esc)'
+                return
+        except RuntimeError:
+            raise
+        except Exception as e:  # noqa: BLE001
+            log('(coba lagi) cari tur', str(e)[:120])
+        time.sleep(1)
+    hasil['tur'] = 'tidak tampil'
+
+
+langkah('lewati-tur', lewati_tur)
 
 
 def tempel():
