@@ -122,7 +122,7 @@ jobs:
         uses: actions/cache@v4
         with:
           path: ~/mesin
-          key: mesin-${{ matrix.triple }}-whisper-${{ env.WHISPER_TAG }}-ffmpeg-${{ env.FFMPEG_VERSI }}-v4
+          key: mesin-${{ matrix.triple }}-whisper-${{ env.WHISPER_TAG }}-ffmpeg-${{ env.FFMPEG_VERSI }}-v5
 
       # ---------- whisper.cpp (statis) ----------
       - name: Rakit whisper.cpp
@@ -132,8 +132,11 @@ jobs:
         run: |
           git clone -q --depth 1 --branch "$WHISPER_TAG" https://github.com/ggml-org/whisper.cpp.git whisper
           EXTRA=""
-          if [ "$RUNNER_OS" = "Windows" ]; then EXTRA="-DCMAKE_MSVC_RUNTIME_LIBRARY=MultiThreaded"; fi
-          if [ "$RUNNER_OS" = "macOS" ]; then EXTRA="-DGGML_METAL_EMBED_LIBRARY=ON"; fi
+          # Windows: runtime MSVC STATIS (CMP0091 NEW — whisper.cpp cmake_minimum 3.5 mengabaikan flag ini tanpa policy) + tanpa
+          # OpenMP. 0.1.10 masih butuh MSVCP140/VCRUNTIME140/VCOMP140.DLL → transkrip gagal di Windows tanpa VC++ Redistributable.
+          # Mac: deployment target 11.0 (0.1.10 whisper-cli minos 26.0 / Intel 15 → tidak jalan di macOS lebih lama). (19 Des 2026)
+          if [ "$RUNNER_OS" = "Windows" ]; then EXTRA="-DCMAKE_MSVC_RUNTIME_LIBRARY=MultiThreaded -DCMAKE_POLICY_DEFAULT_CMP0091=NEW -DGGML_OPENMP=OFF"; fi
+          if [ "$RUNNER_OS" = "macOS" ]; then EXTRA="-DGGML_METAL_EMBED_LIBRARY=ON -DCMAKE_OSX_DEPLOYMENT_TARGET=11.0"; export MACOSX_DEPLOYMENT_TARGET=11.0; fi
           # x86: JANGAN ikut CPU mesin perakit (GGML_NATIVE) — runner GitHub ber-AVX-512 → crash 0xC000001D
           # di CPU tanpa AVX-512 (mis. AMD Ryzen). Dasar AVX2 = Intel Core gen-4 (2013+) & semua AMD Ryzen. (15 Des 2026)
           case "${{ matrix.triple }}" in x86_64-*) EXTRA="$EXTRA -DGGML_NATIVE=OFF -DGGML_AVX=ON -DGGML_AVX2=ON -DGGML_FMA=ON -DGGML_F16C=ON -DGGML_AVX512=OFF";; esac
@@ -196,7 +199,15 @@ jobs:
           if "$FF" -hide_banner -buildconf | grep -E "enable-gpl|enable-nonfree"; then echo "GAGAL: build GPL/nonfree"; exit 1; fi
           "$FF" -hide_banner -filters | grep -qE " ass " || { echo "GAGAL: ffmpeg tanpa libass"; exit 1; }
           "$WH" --help > /dev/null 2>&1 || true
-          echo "OK: LGPL + libass"
+          # whisper-cli harus jalan di laptop pembeli tanpa paket tambahan (19 Des 2026)
+          if [ "$RUNNER_OS" = "Windows" ]; then
+            if grep -qaiE "vcomp140\.dll|vcruntime140|msvcp140" "$WH"; then echo "GAGAL: whisper-cli butuh DLL Visual C++ (harus statis)"; exit 1; fi
+          else
+            MINOS=$(otool -l "$WH" | awk '/LC_BUILD_VERSION/{f=1} f&&/minos/{print $2; exit}')
+            echo "whisper-cli minos: $MINOS"
+            case "$MINOS" in 11.*|11) ;; *) echo "GAGAL: whisper-cli minos $MINOS (harus 11.0)"; exit 1;; esac
+          fi
+          echo "OK: LGPL + libass + whisper-cli mandiri"
 
       - name: Pasang paket (ikon dari src-tauri/icons)
         shell: bash
